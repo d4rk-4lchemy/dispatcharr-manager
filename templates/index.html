@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dispatcharr Manager</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+</head>
+<body>
+    <!-- Login Page -->
+    <div id="loginPage" class="login-container">
+        <div class="login-box">
+            <h1>► Dispatcharr Manager</h1>
+            <p class="login-subtitle">Stream Testing & Management Tool</p>
+
+            <form id="loginForm">
+                <div class="form-group">
+                    <label for="username">Username</label>
+                    <input type="text" id="username" name="username" required autofocus>
+                </div>
+
+                <div class="form-group">
+                    <label for="password">Password</label>
+                    <input type="password" id="password" name="password" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="uriSelect">Dispatcharr URI</label>
+                    <select id="uriSelect" name="uriSelect" style="display: none;">
+                    </select>
+                    <input type="text" id="uriInput" name="uri" placeholder="https://dispatcharr.example.com" required>
+                </div>
+
+                <div id="loginError" class="error-message" style="display: none;"></div>
+
+                <button type="submit" id="loginBtn" class="btn btn-primary btn-large">
+                    Login
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Cleanup Confirmation Modal -->
+    <div id="cleanupModal" class="modal" style="display: none;">
+        <div class="modal-content cleanup-modal">
+            <div class="modal-header">
+                <h2>🗑️ Remove Unused Streams</h2>
+                <button class="modal-close" id="closeCleanupModal">&times;</button>
+            </div>
+
+            <div class="modal-body">
+                <div id="cleanupLoading" class="cleanup-loading">
+                    <div class="spinner"></div>
+                    <p>Analyzing streams...</p>
+                </div>
+
+                <div id="cleanupStats" class="cleanup-stats" style="display: none;">
+                    <div class="stat-card">
+                        <div class="stat-icon">📠</div>
+                        <div class="stat-content">
+                            <div class="stat-value" id="totalStreams">0</div>
+                            <div class="stat-label">Total Streams</div>
+                        </div>
+                    </div>
+
+                    <div class="stat-card success">
+                        <div class="stat-icon">✅</div>
+                        <div class="stat-content">
+                            <div class="stat-value" id="assignedStreams">0</div>
+                            <div class="stat-label">Assigned to Channels</div>
+                        </div>
+                    </div>
+
+                    <div class="stat-card warning">
+                        <div class="stat-icon">⚠️</div>
+                        <div class="stat-content">
+                            <div class="stat-value" id="unusedStreams">0</div>
+                            <div class="stat-label">Unused Streams</div>
+                        </div>
+                    </div>
+
+                    <div class="stat-card info">
+                        <div class="stat-icon">📉</div>
+                        <div class="stat-content">
+                            <div class="stat-value" id="remainingStreams">0</div>
+                            <div class="stat-label">After Cleanup</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="cleanupWarning" class="cleanup-warning" style="display: none;">
+                    <div class="warning-icon">⚠️</div>
+                    <div class="warning-content">
+                        <h3>Warning: This action cannot be undone!</h3>
+                        <p>This will permanently delete <strong id="deleteCount">0</strong> unused streams from Dispatcharr.</p>
+                        <p>Make sure you have tested your channels and understand what will be removed.</p>
+                    </div>
+                </div>
+
+                <div id="cleanupNoStreams" class="cleanup-no-streams" style="display: none;">
+                    <div class="no-streams-icon">✨</div>
+                    <h3>All streams are in use!</h3>
+                    <p>There are no unused streams to remove. Your Dispatcharr installation is already clean.</p>
+                </div>
+            </div>
+
+            <div class="modal-footer">
+                <button class="btn btn-secondary" id="cancelCleanup">Cancel</button>
+                <button class="btn btn-danger" id="confirmCleanup" style="display: none;">
+                    Delete&nbsp;<span id="deleteCountBtn">0</span>&nbsp;Unused Streams
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Stream Mapping Modal -->
+    <div id="mappingModal" class="modal" style="display: none;">
+        <div class="modal-content mapping-modal">
+            <div class="modal-header">
+                <h2>💾 Export Mappings</h2>
+                <button class="modal-close" id="closeMappingModal">&times;</button>
+            </div>
+
+            <div class="modal-body">
+                <div id="mappingLoading" class="mapping-loading">
+                    <div class="spinner"></div>
+                    <p>Loading accounts...</p>
+                </div>
+
+                <div id="mappingAccounts" style="display: none;">
+                    <p class="mapping-description">
+                        Select an XC account to generate and export stream mappings.
+                        The mapping will show which channel uses which streams from that account.
+                    </p>
+                    <div id="accountsGrid" class="accounts-grid">
+                        <!-- Account buttons will be inserted here -->
+                    </div>
+                </div>
+
+                <div id="mappingNoAccounts" style="display: none;">
+                    <div class="no-accounts-icon">ðŸ“­Â­</div>
+                    <h3>No XC Accounts Found</h3>
+                    <p>There are no Xtream Codes accounts configured in your Dispatcharr instance.</p>
+                </div>
+            </div>
+
+            <div class="modal-footer">
+                <button class="btn btn-secondary" id="cancelMapping">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Import Mapping Modal -->
+    <div id="importModal" class="modal" style="display: none;">
+        <div class="modal-content mapping-modal">
+            <div class="modal-header">
+                <h2>📥 Import Stream Mapping</h2>
+                <button class="modal-close" id="closeImportModal">&times;</button>
+            </div>
+
+            <div class="modal-body">
+                <!-- Step 1: Select Mapping -->
+                <div id="importStep1" style="display: block;">
+                    <h3 style="margin-bottom: 16px;">Step 1: Select Mapping</h3>
+                    <p class="mapping-description">
+                        Choose a stream mapping to import. You can upload a mapping file or select a previously saved mapping.
+                    </p>
+
+                    <div class="import-source-options" style="display: flex; gap: 12px; margin-top: 24px;">
+                        <button id="uploadMappingBtn" class="btn btn-primary" style="flex: 1;">
+                            📤 Upload Mapping File
+                        </button>
+                        <button id="selectSavedMappingBtn" class="btn btn-secondary" style="flex: 1;">
+                            💾 Select Saved Mapping
+                        </button>
+                    </div>
+
+                    <input type="file" id="mappingFileInput" accept=".json" style="display: none;">
+
+                    <!-- Saved mappings list (hidden by default) -->
+                    <div id="savedMappingsList" style="display: none; margin-top: 24px;">
+                        <h4 style="margin-bottom: 12px;">Saved Mappings</h4>
+                        <div id="savedMappingsGrid" class="accounts-grid">
+                            <!-- Populated dynamically -->
+                        </div>
+                    </div>
+
+                    <!-- Selected mapping preview -->
+                    <div id="selectedMappingPreview" style="display: none; margin-top: 24px; padding: 16px; background: var(--bg-tertiary); border-radius: 8px; border: 1px solid var(--border-color);">
+                        <h4 style="margin-bottom: 12px;">Selected Mapping</h4>
+                        <p><strong>Service:</strong> <span id="selectedMappingName"></span></p>
+                        <p><strong>Channels:</strong> <span id="selectedMappingChannels"></span></p>
+                        <p><strong>Streams:</strong> <span id="selectedMappingStreams"></span></p>
+                        <button id="changeMappingBtn" class="btn btn-small btn-secondary" style="margin-top: 12px;">
+                            Change Mapping
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Step 2: Select Target Account -->
+                <div id="importStep2" style="display: none;">
+                    <h3 style="margin-bottom: 16px;">Step 2: Select Target Account</h3>
+                    <p class="mapping-description">
+                        Select the XC account to import streams into.
+                    </p>
+
+                    <div id="importAccountsLoading" class="mapping-loading" style="display: none;">
+                        <div class="spinner"></div>
+                        <p>Loading accounts...</p>
+                    </div>
+
+                    <div id="importAccountsGrid" class="accounts-grid" style="display: none; margin-top: 24px;">
+                        <!-- Account buttons will be inserted here -->
+                    </div>
+
+                    <div id="importNoAccounts" style="display: none; text-align: center; padding: 60px 20px;">
+                        <div style="font-size: 64px; margin-bottom: 20px;">🔭­</div>
+                        <h3 style="color: var(--text-primary); margin-bottom: 12px;">No XC Accounts Found</h3>
+                        <p style="color: var(--text-secondary);">There are no Xtream Codes accounts configured.</p>
+                    </div>
+                </div>
+
+                <!-- Step 3: Confirm Import -->
+                <div id="importStep3" style="display: none;">
+                    <h3 style="margin-bottom: 16px;">Step 3: Confirm Import</h3>
+
+                    <div style="padding: 20px; background: var(--bg-tertiary); border-radius: 8px; border: 1px solid var(--border-color);">
+                        <h4 style="margin-bottom: 16px;">Import Summary</h4>
+                        <p><strong>Mapping:</strong> <span id="confirmMappingName"></span></p>
+                        <p><strong>Target Account:</strong> <span id="confirmAccountName"></span></p>
+                        <p><strong>Channels to update:</strong> <span id="confirmChannelCount"></span></p>
+                        <p><strong>Streams to add:</strong> <span id="confirmStreamCount"></span></p>
+                    </div>
+
+                    <div class="cleanup-warning" style="margin-top: 24px;">
+                        <div class="warning-icon">⚠️</div>
+                        <div class="warning-content">
+                            <h3>Important</h3>
+                            <p>This will add streams to existing channels. Existing streams will be preserved.</p>
+                            <p>The import will run in the background and may take several minutes.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="modal-footer">
+                <button class="btn btn-secondary" id="importBackBtn" style="display: none;">← Back</button>
+                <button class="btn btn-secondary" id="cancelImport">Cancel</button>
+                <button class="btn btn-primary" id="importNextBtn" style="display: none;">Next →</button>
+                <button class="btn btn-primary" id="confirmImportBtn" style="display: none;">Start Import</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="settingsModal" class="modal" style="display: none;">
+        <div class="modal-content settings-modal">
+            <div class="modal-header">
+                <h2>🔧 Settings</h2>
+                <button class="modal-close" id="closeSettingsModal">&times;</button>
+            </div>
+
+            <div class="modal-body">
+                <div class="settings-section">
+                    <h3>Stream Testing Configuration</h3>
+
+                    <div class="form-group">
+                        <label for="concurrencyInput">
+                            Concurrency
+                            <span class="setting-hint">Number of hosts to test simultaneously (1-20)</span>
+                        </label>
+                        <input type="number" id="concurrencyInput" min="1" max="20" value="4">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="testDurationInput">
+                            Test Duration (seconds)
+                            <span class="setting-hint">How long to test each stream (5-120)</span>
+                        </label>
+                        <input type="number" id="testDurationInput" min="5" max="120" value="30">
+                    </div>
+                </div>
+            </div>
+
+            <div class="modal-footer">
+                <button class="btn btn-secondary" id="cancelSettings">Cancel</button>
+                <button class="btn btn-primary" id="saveSettings">Save Settings</button>
+            </div>
+        </div>
+    </div>
+
+
+    <!-- Main Application -->
+    <div id="app" style="display: none;">
+        <!-- Header -->
+        <header class="header">
+            <div class="header-left">
+                <h1>► Dispatcharr Manager</h1>
+            </div>
+            <div class="header-right">
+                <button id="settingsBtn" class="icon-btn" title="Settings">
+                    🔧
+                </button>
+                <span id="userInfo" class="user-info"></span>
+                <button id="logoutBtn" class="btn btn-secondary">Logout</button>
+            </div>
+        </header>
+
+        <!-- Main Content -->
+        <div class="main-container">
+            <!-- Left Panel - Channels Table -->
+            <div class="left-panel">
+                <div class="panel-header">
+                    <h2>Channels</h2>
+                    <div class="panel-actions">
+                        <button id="refreshBtn" class="btn btn-small" title="Refresh channels">
+                            🔄 Refresh
+                        </button>
+                        <button id="selectAllBtn" class="btn btn-small">
+                            ☑️ Select All
+                        </button>
+                        <button id="deselectAllBtn" class="btn btn-small">
+                            ☐ Deselect All
+                        </button>
+                    </div>
+                </div>
+
+                <div class="search-box">
+
+                <!-- Filter Box -->
+                <div class="filter-box">
+                    <label for="lastTestFilter">Filter by Last Test:</label>
+
+                    <div class="filter-buttons">
+                        <button class="filter-btn filter-all" data-value="all">All</button>
+                        <button class="filter-btn filter-5d" data-value="last5days">&lt; 5 days</button>
+                        <button class="filter-btn filter-14d" data-value="last14days">5-14 days</button>
+                        <button class="filter-btn filter-old" data-value="ever">> 14 days</button>
+                        <button class="filter-btn filter-never" data-value="never">Never</button>
+                    </div>
+                </div>
+                    <input type="text" id="searchInput" placeholder="🔍 Search channels...">
+                </div>
+
+                <div class="table-container">
+                    <table id="channelsTable">
+                        <thead>
+                            <tr>
+                                <th width="40">
+                                    <input type="checkbox" id="selectAllCheckbox">
+                                </th>
+                                <th width="40"></th>
+                                <th class="sortable" id="sortByNumber" width="60" style="cursor: pointer;">
+                                    <span>#</span>
+                                </th>
+                                <th class="sortable" id="sortByName" style="cursor: pointer;">
+                                    <span>Name</span>
+                                </th>
+                                <th class="sortable" id="sortByStreams" width="120" style="cursor: pointer;">
+                                    <span>Streams</span>
+                                </th>
+                                <th class="sortable" id="sortByLastTest" width="140" style="cursor: pointer;">
+                                    <span>Last Test</span>
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody id="channelsBody">
+                            <tr>
+                                <td colspan="6" class="loading">Loading channels...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="panel-footer">
+                    <span id="selectionCount">0 channels selected</span>
+                </div>
+            </div>
+
+            <!-- Right Panel -->
+            <div class="right-panel">
+                <!-- Resize handle -->
+                <div class="resize-handle"></div>
+
+                <!-- Action Buttons -->
+                <div class="action-section">
+                    <button id="processBtn" class="btn btn-primary btn-large" disabled>
+                        🎯 Test & Rearrange Streams
+                    </button>
+                    <button id="stopBtn" class="btn btn-danger btn-large" style="display: none;">
+                        ⛔ STOP Processing
+                    </button>
+                    <button id="cleanupBtn" class="btn btn-danger btn-large" style="margin-top: 12px;">
+                        🗑️ Remove Unused Streams
+                    </button>
+                    <button id="mappingBtn" class="btn btn-primary btn-large" style="margin-top: 12px;">
+                        💾 Export Mappings
+                    </button>
+                    <button id="importBtn" class="btn btn-primary btn-large" style="margin-top: 12px;">
+                        📥 Import Mappings
+                    </button>
+                    <div id="processingStatus" class="processing-status" style="display: none;">
+                        <div class="spinner"></div>
+                        <span>Processing...</span>
+                    </div>
+                </div>
+
+                <!-- Output Console -->
+                <div class="output-section">
+                    <div class="output-header">
+                        <h3>📋 Console Output</h3>
+                        <button id="clearOutputBtn" class="btn btn-small">Clear</button>
+                    </div>
+                    <div id="outputConsole" class="output-console">
+                        <div class="output-line"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>
