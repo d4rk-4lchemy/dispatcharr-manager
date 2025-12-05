@@ -36,3 +36,4 @@ venv.bak/
 .idea/
 .vscode/
 
+data/dispatcharr_test_history.db

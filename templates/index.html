@@ -290,6 +290,52 @@
         </div>
     </div>
 
+    <!-- Statistics Modal -->
+    <div id="statisticsModal" class="modal" style="display: none;">
+        <div class="modal-content stats-modal">
+            <div class="modal-header">
+                <h2>📊 Account Statistics</h2>
+                <button class="modal-close" id="closeStatisticsModal">&times;</button>
+            </div>
+
+            <div class="modal-body statistics-modal-body">
+                <div id="statisticsMeta" class="statistics-meta">
+                    <p id="statisticsMetaInfo">Statistics from your test sessions will appear here.</p>
+                </div>
+
+                <div id="statisticsLoading" class="statistics-loading">
+                    <div class="spinner"></div>
+                    <p>Loading statistics...</p>
+                </div>
+
+                <div id="statisticsEmpty" class="statistics-empty" style="display: none;">
+                    No statistics available yet. Run a test to generate stream data.
+                </div>
+
+                <div id="statisticsTableWrapper" class="statistics-table-wrapper" style="display: none;">
+                    <table id="statisticsTable" class="statistics-table">
+                        <thead>
+                            <tr>
+                                <th data-column="account_name">Account<span class="sort-indicator"></span></th>
+                                <th data-column="host">Host<span class="sort-indicator"></span></th>
+                                <th data-column="avg_score">Avg Score<span class="sort-indicator"></span></th>
+                                <th data-column="avg_bitrate_kbps">Avg Bitrate<span class="sort-indicator"></span></th>
+                                <th data-column="most_common_framerate">Most Common FPS<span class="sort-indicator"></span></th>
+                                <th data-column="avg_speed">Avg Speed<span class="sort-indicator"></span></th>
+                                <th data-column="one_percent_low_speed">1% Low Speed<span class="sort-indicator"></span></th>
+                                <th data-column="broken_streams">Broken Streams<span class="sort-indicator"></span></th>
+                                <th data-column="stream_count">Streams Tested<span class="sort-indicator"></span></th>
+                                <th data-column="failure_rate">Failure Rate<span class="sort-indicator"></span></th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
 
     <!-- Main Application -->
     <div id="app" style="display: none;">
@@ -299,6 +345,9 @@
                 <h1>► Dispatcharr Manager</h1>
             </div>
             <div class="header-right">
+                <button id="statisticsBtn" class="icon-btn" title="Statistics">
+                    📊
+                </button>
                 <button id="settingsBtn" class="icon-btn" title="Settings">
                     🔧
                 </button>

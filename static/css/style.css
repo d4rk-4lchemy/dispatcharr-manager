@@ -693,6 +693,116 @@ body {
     width: 90%;
 }
 
+.stats-modal {
+    max-width: 1400px;
+    width: 99%;
+    padding: 32px;
+}
+
+.statistics-modal-body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.statistics-meta {
+    background-color: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    padding: 16px 20px;
+}
+
+.statistics-loading {
+    display: none;
+    align-items: center;
+    gap: 12px;
+    color: var(--text-secondary);
+}
+
+.statistics-empty {
+    text-align: center;
+    padding: 20px;
+    border: 1px dashed var(--border-color);
+    border-radius: 10px;
+    color: var(--text-secondary);
+}
+
+.statistics-table-wrapper {
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    overflow: auto;
+    max-height: 70vh;
+}
+
+.statistics-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.statistics-table thead {
+    background-color: var(--bg-tertiary);
+}
+
+.statistics-table th,
+.statistics-table td {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border-color);
+    text-align: left;
+}
+
+.statistics-table tbody tr:hover {
+    background-color: var(--bg-hover);
+}
+
+.statistics-table th {
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+    cursor: pointer;
+    position: relative;
+}
+
+.statistics-table th.active {
+    color: var(--accent-primary);
+}
+
+.statistics-table th .sort-indicator {
+    margin-left: 6px;
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+
+.statistics-table td {
+    font-size: 14px;
+    color: var(--text-primary);
+}
+
+.statistics-account-name {
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.statistics-host {
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.statistics-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background-color: var(--bg-tertiary);
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.statistics-value-strong {
+    font-weight: 600;
+}
+
 .settings-section {
     margin-bottom: 32px;
     padding-bottom: 24px;

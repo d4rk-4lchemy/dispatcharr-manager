@@ -1,12 +1,5 @@
 # Dispatcharr Manager
 
-## **THIS WAS AI CODED SO FRIGGIN MUCH!!!**
-_WebUI is 99,9% created by AI, almost no braincells were used during development.<br>
-Some braincells were used during debugging.<br>
-Braincells were used for mockup backend code, then no braincells for refactor so it works on web.<br>
-Quite substancial amount of limited number of brancells was used to come up with usefull ideas.<br>
-All the braincells went into this README.md._
-
 Web interface for managing Dispatcharr streams and testing stream quality.
 
 ## Screenshots
@@ -17,6 +10,7 @@ Web interface for managing Dispatcharr streams and testing stream quality.
 ![CleanUp](screenshots/cleanup.png)
 ![Export](screenshots/export.png)
 ![Import](screenshots/import.png)
+![Statistics](screenshots/stats.png)
 
 ## Features
 
@@ -37,6 +31,15 @@ Export your mappings for channels from high level provider into a JSON file (als
 
 **Example:** You have Weak240p m3u playlist from XYZ source. But XYZ no longer provides Weak240p, now it's ABC, with different URL and username/password combo. You load ABC source into Dispatcharr, export your channel mappings from XYZ, import them from downloaded JSON file or service database and apply to ABC source. Look at the magic happening, when ABC streams are auto-assigned to proper channels (this works only for XC sources and on Channel Name basis, so if you change them, you need to change it in JSON file or regenerate mapping).
 
+### Statistics
+See aggregated results from your tests and find out who is your own Provider Champion!
+
+## **THIS WAS AI CODED SO FRIGGIN MUCH!!!**
+_WebUI is 99,9% created by AI, almost no braincells were used during development.<br>
+Some braincells were used during debugging.<br>
+Braincells were used for mockup backend code, then no braincells for refactor so it works on web.<br>
+Quite substancial amount of limited number of brancells was used to come up with usefull ideas.<br>
+All the braincells went into this README.md._
 
 ## Installation
 
