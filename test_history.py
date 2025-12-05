@@ -7,7 +7,9 @@ import logging
 from typing import Dict, Any, List, Optional
 from datetime import datetime
 from contextlib import contextmanager
+from collections import Counter
 import json
+import math
 import os
 
 logger = logging.getLogger(__name__)
@@ -99,6 +101,7 @@ class TestHistoryDB:
                     session_id INTEGER NOT NULL,
                     dispatcharr_uri TEXT NOT NULL,
                     stream_id INTEGER,
+                    m3u_account_id INTEGER,
                     stream_url TEXT NOT NULL,
                     host TEXT,
                     tested_at TEXT NOT NULL,
@@ -120,6 +123,13 @@ class TestHistoryDB:
                     FOREIGN KEY (session_id) REFERENCES test_sessions(id)
                 )
             """)
+
+            # Ensure newer columns exist
+            try:
+                cursor.execute("ALTER TABLE stream_tests ADD COLUMN m3u_account_id INTEGER")
+            except sqlite3.OperationalError:
+                # Column already exists
+                pass
 
             # URI history table - stores previously used Dispatcharr URIs
             cursor.execute("""
@@ -363,18 +373,19 @@ class TestHistoryDB:
         cursor.execute("""
             INSERT INTO stream_tests (
                 channel_test_id, session_id, dispatcharr_uri,
-                stream_id, stream_url, host, tested_at,
+                stream_id, m3u_account_id, stream_url, host, tested_at,
                 status, resolution, codec, framerate,
                 last_speed, avg_bitrate_kbps,
                 black_screen, has_stutters, stutter_count,
                 max_stutter_duration, dropped_frames,
                 errors, score, raw_data
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             channel_test_id,
             session_id,
             dispatcharr_uri,
             stream_id,
+            result.get('m3u_account_id'),
             result.get('url'),
             result.get('host'),
             datetime.utcnow().isoformat(),
@@ -596,6 +607,288 @@ class TestHistoryDB:
 
             return [dict(row) for row in cursor.fetchall()]
 
+    def get_latest_completed_session(
+        self,
+        dispatcharr_uri: str
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Get the most recently completed test session
+
+        Args:
+            dispatcharr_uri: Dispatcharr instance URI
+
+        Returns:
+            Session record or None if no completed session exists
+        """
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT *
+                FROM test_sessions
+                WHERE dispatcharr_uri = ?
+                AND completed_at IS NOT NULL
+                ORDER BY completed_at DESC
+                LIMIT 1
+            """, (dispatcharr_uri,))
+
+            row = cursor.fetchone()
+            if row:
+                return dict(row)
+            return None
+
+    def get_host_statistics_for_session(
+        self,
+        session_id: int
+    ) -> List[Dict[str, Any]]:
+        """
+        Aggregate per-host/account statistics for a specific test session
+
+        Args:
+            session_id: Session ID to analyze
+
+        Returns:
+            List of statistics dictionaries
+        """
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT host, score, avg_bitrate_kbps, framerate, last_speed, m3u_account_id
+                FROM stream_tests
+                WHERE session_id = ?
+            """, (session_id,))
+
+            rows = cursor.fetchall()
+
+        host_data: Dict[Any, Dict[str, Any]] = {}
+        for row in rows:
+            raw_host = row['host']
+            account_id = row['m3u_account_id']
+
+            if (raw_host is None or raw_host == '') and account_id is None:
+                # No way to attribute this entry
+                continue
+
+            host_name = raw_host or 'Unknown host'
+
+            if account_id is not None:
+                key = ('account', account_id)
+            else:
+                key = ('host', host_name)
+
+            if key not in host_data:
+                host_data[key] = {
+                    'scores': [],
+                    'bitrates': [],
+                    'framerates': [],
+                    'speeds': [],
+                    'stream_count': 0,
+                    'host_counts': Counter(),
+                    'account_id': account_id
+                }
+
+            entry = host_data[key]
+            entry['stream_count'] += 1
+            entry['host_counts'][host_name] += 1
+
+            score = row['score']
+            bitrate = row['avg_bitrate_kbps']
+            framerate = row['framerate']
+            speed = row['last_speed']
+
+            if score is not None:
+                entry['scores'].append(score)
+            if bitrate is not None:
+                entry['bitrates'].append(bitrate)
+            if framerate is not None:
+                entry['framerates'].append(round(framerate, 2))
+            if speed is not None:
+                entry['speeds'].append(speed)
+
+        host_stats = []
+        for entry in host_data.values():
+            common_host = None
+            if entry['host_counts']:
+                common_host = entry['host_counts'].most_common(1)[0][0]
+
+            host_stats.append({
+                'host': common_host,
+                'account_id': entry['account_id'],
+                'stream_count': entry['stream_count'],
+                'avg_score': self._average(entry['scores']),
+                'avg_bitrate_kbps': self._average(entry['bitrates']),
+                'avg_speed': self._average(entry['speeds']),
+                'one_percent_low_speed': self._percentile(entry['speeds'], 0.01),
+                'most_common_framerate': self._most_common(entry['framerates'])
+            })
+
+        return host_stats
+
+    def get_session_summary(self, session_id: int) -> Dict[str, int]:
+        """
+        Calculate session-wide counts directly from recorded data
+
+        Args:
+            session_id: Session ID
+
+        Returns:
+            Dictionary with channel_count and stream_count
+        """
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT COUNT(DISTINCT channel_id) as channel_count
+                FROM channel_tests
+                WHERE session_id = ?
+            """, (session_id,))
+            channel_row = cursor.fetchone()
+
+            cursor.execute("""
+                SELECT COUNT(*) as stream_count
+                FROM stream_tests
+                WHERE session_id = ?
+            """, (session_id,))
+            stream_row = cursor.fetchone()
+
+        return {
+            'channel_count': channel_row['channel_count'] if channel_row else 0,
+            'stream_count': stream_row['stream_count'] if stream_row else 0
+        }
+
+    def get_latest_stream_statistics(
+        self,
+        dispatcharr_uri: str,
+        stream_account_map: Optional[Dict[str, int]] = None
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Aggregate statistics using the most recent test per stream across all sessions.
+
+        Args:
+            dispatcharr_uri: Dispatcharr instance URI
+            stream_account_map: Optional mapping of stream URLs to m3u account IDs
+
+        Returns:
+            Dictionary with host statistics and summary data
+        """
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                WITH ranked AS (
+                    SELECT
+                        st.*,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY COALESCE(CAST(st.stream_id AS TEXT), st.stream_url)
+                            ORDER BY datetime(st.tested_at) DESC, st.id DESC
+                        ) as rn
+                    FROM stream_tests st
+                    WHERE st.dispatcharr_uri = ?
+                )
+                SELECT r.*, ct.channel_id, ct.channel_name
+                FROM ranked r
+                LEFT JOIN channel_tests ct ON r.channel_test_id = ct.id
+                WHERE rn = 1
+            """, (dispatcharr_uri,))
+
+            rows = cursor.fetchall()
+
+        if not rows:
+            return None
+
+        host_data: Dict[Any, Dict[str, Any]] = {}
+        channel_ids = set()
+        latest_timestamp = None
+
+        for row in rows:
+            if row['channel_id']:
+                channel_ids.add(row['channel_id'])
+
+            tested_at = row['tested_at']
+            if tested_at:
+                if not latest_timestamp or tested_at > latest_timestamp:
+                    latest_timestamp = tested_at
+
+            raw_host = row['host']
+            account_id = row['m3u_account_id']
+            if account_id is None and stream_account_map:
+                account_id = stream_account_map.get(row['stream_url'])
+
+            if (raw_host is None or raw_host == '') and account_id is None:
+                continue
+
+            host_name = raw_host or 'Unknown host'
+
+            if account_id is not None:
+                key = ('account', account_id)
+            else:
+                key = ('host', host_name)
+
+            if key not in host_data:
+                host_data[key] = {
+                    'scores': [],
+                    'bitrates': [],
+                    'framerates': [],
+                    'speeds': [],
+                    'speeds_percentile': [],
+                    'stream_count': 0,
+                    'broken_count': 0,
+                    'host_counts': Counter(),
+                    'account_id': account_id
+                }
+
+            entry = host_data[key]
+            entry['stream_count'] += 1
+            entry['host_counts'][host_name] += 1
+
+            status_ok = row['status'] == 'ok'
+            if not status_ok:
+                entry['broken_count'] += 1
+
+            if status_ok:
+                score = row['score']
+                bitrate = row['avg_bitrate_kbps']
+                framerate = row['framerate']
+                speed = row['last_speed']
+
+                if score is not None:
+                    entry['scores'].append(score)
+                if bitrate is not None:
+                    entry['bitrates'].append(bitrate)
+                if framerate is not None:
+                    entry['framerates'].append(round(framerate, 2))
+                if speed is not None:
+                    entry['speeds'].append(speed)
+                    if speed > 0:
+                        entry['speeds_percentile'].append(speed)
+
+        host_stats = []
+        for entry in host_data.values():
+            common_host = None
+            if entry['host_counts']:
+                common_host = entry['host_counts'].most_common(1)[0][0]
+
+            failure_rate = None
+            if entry['stream_count'] > 0:
+                failure_rate = round((entry['broken_count'] / entry['stream_count']) * 100, 2)
+
+            host_stats.append({
+                'host': common_host,
+                'account_id': entry['account_id'],
+                'stream_count': entry['stream_count'],
+                'broken_streams': entry['broken_count'],
+                'failure_rate': failure_rate,
+                'avg_score': self._average(entry['scores']),
+                'avg_bitrate_kbps': self._average(entry['bitrates']),
+                'avg_speed': self._average(entry['speeds']),
+                'one_percent_low_speed': self._percentile(entry['speeds_percentile'], 0.01),
+                'most_common_framerate': self._most_common(entry['framerates'])
+            })
+
+        return {
+            'hosts': host_stats,
+            'channel_count': len(channel_ids),
+            'stream_count': len(rows),
+            'last_tested_at': latest_timestamp
+        }
+
     def get_statistics(self, dispatcharr_uri: str) -> Dict[str, Any]:
         """
         Get overall statistics for a Dispatcharr instance
@@ -722,6 +1015,117 @@ class TestHistoryDB:
                 'channels_deleted': channels_deleted,
                 'sessions_deleted': sessions_deleted
             }
+
+    def delete_host_history(
+        self,
+        dispatcharr_uri: str,
+        account_id: Optional[int] = None,
+        host: Optional[str] = None
+    ) -> Dict[str, int]:
+        """
+        Remove all stored test history for a specific account or host.
+
+        Args:
+            dispatcharr_uri: Dispatcharr instance URI
+            account_id: M3U account ID to delete history for
+            host: Hostname to delete history for (falls back when account_id is unavailable)
+
+        Returns:
+            Dictionary with counts of deleted rows
+        """
+        if account_id is None and not host:
+            raise ValueError("account_id or host must be provided to delete history")
+
+        normalized_host = host.strip().lower() if isinstance(host, str) else None
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+
+            conditions = []
+            params = [dispatcharr_uri]
+
+            if account_id is not None:
+                conditions.append("m3u_account_id = ?")
+                params.append(account_id)
+
+            if normalized_host:
+                conditions.append("(LOWER(host) = ? OR LOWER(host) LIKE ? || ':%')")
+                params.extend([normalized_host, normalized_host])
+
+            where_clause = " OR ".join(conditions)
+
+            cursor.execute(f"""
+                DELETE FROM stream_tests
+                WHERE dispatcharr_uri = ?
+                AND ({where_clause})
+            """, params)
+            streams_deleted = cursor.rowcount
+
+            cursor.execute("""
+                DELETE FROM channel_tests
+                WHERE dispatcharr_uri = ?
+                AND id NOT IN (
+                    SELECT DISTINCT channel_test_id
+                    FROM stream_tests
+                    WHERE dispatcharr_uri = ?
+                )
+            """, (dispatcharr_uri, dispatcharr_uri))
+            channels_deleted = cursor.rowcount
+
+            cursor.execute("""
+                DELETE FROM test_sessions
+                WHERE dispatcharr_uri = ?
+                AND id NOT IN (
+                    SELECT DISTINCT session_id
+                    FROM channel_tests
+                    WHERE dispatcharr_uri = ?
+                )
+            """, (dispatcharr_uri, dispatcharr_uri))
+            sessions_deleted = cursor.rowcount
+
+            target_desc = []
+            if account_id is not None:
+                target_desc.append(f"account {account_id}")
+            if normalized_host:
+                target_desc.append(f"host {normalized_host}")
+
+            logger.info(
+                f"Deleted test history for {' and '.join(target_desc)}: "
+                f"{streams_deleted} streams, {channels_deleted} channels, "
+                f"{sessions_deleted} sessions"
+            )
+
+            return {
+                'streams_deleted': streams_deleted,
+                'channels_deleted': channels_deleted,
+                'sessions_deleted': sessions_deleted
+            }
+
+    @staticmethod
+    def _average(values: List[float]) -> Optional[float]:
+        valid = [v for v in values if v is not None]
+        if not valid:
+            return None
+        return round(sum(valid) / len(valid), 2)
+
+    @staticmethod
+    def _percentile(values: List[float], percentile: float) -> Optional[float]:
+        valid = sorted(v for v in values if v is not None)
+        if not valid:
+            return None
+        if len(valid) == 1:
+            return round(valid[0], 2)
+
+        index = max(0, math.floor((len(valid) - 1) * percentile))
+        return round(valid[index], 2)
+
+    @staticmethod
+    def _most_common(values: List[float]) -> Optional[float]:
+        valid = [v for v in values if v is not None]
+        if not valid:
+            return None
+        counter = Counter(valid)
+        most_common_value, _ = counter.most_common(1)[0]
+        return most_common_value
 
     # URI History Management Methods
 

@@ -106,6 +106,7 @@ def get_service():
         try:
             # This restores access token + client + headers
             service.authenticate_with_refresh(refresh_token, uri)
+            service.apply_test_settings(log=False)
         except Exception as e:
             logger.warning(f"Failed to restore authenticated service: {e}")
             return None
@@ -492,6 +493,9 @@ def login():
         # Store service
         services[session_id] = service
 
+        # Apply saved test settings for this Dispatcharr instance to the stream checker
+        service.apply_test_settings(log=False)
+
         # Mark session as authenticated
         session['authenticated'] = True
         session['username'] = username
@@ -820,6 +824,97 @@ def get_unused_streams_info():
 
     except Exception as e:
         logger.error(f"Error getting unused streams info: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/statistics/hosts', methods=['GET'])
+@login_required
+def get_host_statistics():
+    """Get per-host statistics for the most recent test session"""
+    try:
+        service = get_service()
+        if not service:
+            return jsonify({'error': 'Service not initialized'}), 500
+
+        if not service.is_authenticated:
+            session_id = session.get('session_id')
+            if session_id and session_id in services:
+                del services[session_id]
+            session.pop('authenticated', None)
+            session.pop('session_id', None)
+            return jsonify({'error': 'Session expired. Please login again.', 'expired': True}), 401
+
+        stats = service.get_latest_host_statistics()
+        if not stats:
+            return jsonify({
+                'hosts': [],
+                'summary': None,
+                'has_stats': False,
+                'message': 'No completed test sessions found'
+            })
+
+        hosts = stats.get('hosts', [])
+
+        return jsonify({
+            'hosts': hosts,
+            'summary': stats.get('summary'),
+            'has_stats': len(hosts) > 0
+        })
+
+    except Exception as e:
+        logger.error(f"Error fetching host statistics: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/statistics/hosts/delete', methods=['POST'])
+@login_required
+def delete_host_statistics():
+    """Delete stored test history for a specific account or host"""
+    try:
+        payload = request.get_json() or {}
+        account_id = payload.get('account_id')
+        host_value = payload.get('host')
+        host = host_value.strip() if isinstance(host_value, str) else None
+
+        if account_id is not None:
+            try:
+                account_id = int(account_id)
+            except (TypeError, ValueError):
+                return jsonify({'error': 'Invalid account_id'}), 400
+
+        if account_id is None and not host:
+            return jsonify({'error': 'account_id or host is required'}), 400
+
+        service = get_service()
+        if not service:
+            return jsonify({'error': 'Service not initialized'}), 500
+
+        if not service.is_authenticated:
+            session_id = session.get('session_id')
+            if session_id and session_id in services:
+                del services[session_id]
+            session.pop('authenticated', None)
+            session.pop('session_id', None)
+            return jsonify({'error': 'Session expired. Please login again.', 'expired': True}), 401
+
+        deleted = service.delete_host_statistics(
+            account_id=account_id,
+            host=host
+        )
+        stats = service.get_latest_host_statistics()
+
+        return jsonify({
+            'success': True,
+            'deleted': deleted,
+            'hosts': stats.get('hosts', []) if stats else [],
+            'summary': stats.get('summary') if stats else None,
+            'has_stats': bool(stats and stats.get('hosts'))
+        })
+
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception as e:
+        logger.error(f"Error deleting host statistics: {e}")
         return jsonify({'error': str(e)}), 500
 
 
@@ -1338,6 +1433,7 @@ def save_settings():
     uri = service.dispatcharr_uri
 
     service.test_db.save_settings(uri, concurrency, test_duration)
+    service.apply_test_settings(log=False)
 
     return jsonify({'success': True})
 

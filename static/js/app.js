@@ -24,6 +24,10 @@ class DispatcharrManager {
         this.currentSort = { column: null, direction: 'asc' };
         this.currentFilter = 'all'; // all, never, last5days, last14days, ever
 
+        // Statistics modal state
+        this.statisticsData = [];
+        this.statisticsSort = { column: 'avg_score', direction: 'desc' };
+
         this.init();
     }
 
@@ -523,6 +527,49 @@ class DispatcharrManager {
         document.getElementById('saveSettings').addEventListener('click', () => {
             this.saveSettings();
         });
+
+        const statisticsBtn = document.getElementById('statisticsBtn');
+        if (statisticsBtn) {
+            statisticsBtn.addEventListener('click', () => {
+                this.showStatisticsModal();
+            });
+        }
+
+        const closeStatisticsModal = document.getElementById('closeStatisticsModal');
+        if (closeStatisticsModal) {
+            closeStatisticsModal.addEventListener('click', () => {
+                this.hideStatisticsModal();
+            });
+        }
+
+        const statisticsModal = document.getElementById('statisticsModal');
+        if (statisticsModal) {
+            statisticsModal.addEventListener('click', (event) => {
+                if (event.target === statisticsModal) {
+                    this.hideStatisticsModal();
+                }
+            });
+        }
+
+        document.querySelectorAll('#statisticsTable th').forEach(th => {
+            th.addEventListener('click', () => {
+                const column = th.dataset.column;
+                if (column) {
+                    this.setStatisticsSort(column);
+                }
+            });
+        });
+
+        const statisticsTable = document.getElementById('statisticsTable');
+        if (statisticsTable) {
+            statisticsTable.addEventListener('click', (event) => {
+                const deleteBtn = event.target.closest('.statistics-delete-btn');
+                if (deleteBtn) {
+                    event.stopPropagation();
+                    this.handleStatisticsDelete(deleteBtn);
+                }
+            });
+        }
 
         this.setupResizablePanel();
     }
@@ -1963,6 +2010,281 @@ class DispatcharrManager {
         }
 
         this.hideSettingsModal();
+    }
+
+    async showStatisticsModal() {
+        const modal = document.getElementById('statisticsModal');
+        if (!modal) return;
+        modal.style.display = 'flex';
+        await this.loadStatistics();
+    }
+
+    hideStatisticsModal() {
+        const modal = document.getElementById('statisticsModal');
+        if (modal) {
+            modal.style.display = 'none';
+        }
+    }
+
+    async loadStatistics() {
+        const loadingEl = document.getElementById('statisticsLoading');
+        const emptyEl = document.getElementById('statisticsEmpty');
+        const tableWrapper = document.getElementById('statisticsTableWrapper');
+        const metaInfo = document.getElementById('statisticsMetaInfo');
+
+        if (loadingEl) {
+            loadingEl.style.display = 'flex';
+        }
+        if (emptyEl) {
+            emptyEl.style.display = 'none';
+        }
+        if (tableWrapper) {
+            tableWrapper.style.display = 'none';
+        }
+
+        try {
+            const response = await this.apiFetch('/api/statistics/hosts');
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(data.error || 'Failed to load statistics');
+            }
+
+            if (metaInfo) {
+                const summary = data.summary || {};
+                if (summary.last_tested_at || summary.stream_count) {
+                    const when = summary.last_tested_at ? new Date(summary.last_tested_at).toLocaleString() : 'Unknown date';
+                    const channels = summary.channel_count || 0;
+                    const streams = summary.stream_count || 0;
+                    metaInfo.textContent = `Latest results from ${when} · ${channels} channels · ${streams} streams`;
+                } else {
+                    metaInfo.textContent = 'No test data available yet.';
+                }
+            }
+
+            this.statisticsData = data.hosts || [];
+
+            if (!this.statisticsData.length) {
+                this.renderStatisticsTable();
+                if (emptyEl) {
+                    emptyEl.textContent = data.message || 'No statistics available yet.';
+                    emptyEl.style.display = 'block';
+                }
+                return;
+            }
+
+            if (emptyEl) {
+                emptyEl.style.display = 'none';
+            }
+            if (tableWrapper) {
+                tableWrapper.style.display = 'block';
+            }
+
+            this.renderStatisticsTable();
+        } catch (error) {
+            console.error('Error loading statistics:', error);
+            if (emptyEl) {
+                emptyEl.textContent = 'Unable to load statistics.';
+                emptyEl.style.display = 'block';
+            }
+            if (metaInfo) {
+                metaInfo.textContent = error.message || 'Failed to load statistics.';
+            }
+        } finally {
+            if (loadingEl) {
+                loadingEl.style.display = 'none';
+            }
+        }
+    }
+
+    async handleStatisticsDelete(button) {
+        const rawAccountId = button.dataset.accountId;
+        const parsedAccountId = rawAccountId ? parseInt(rawAccountId, 10) : null;
+        const accountId = Number.isNaN(parsedAccountId) ? null : parsedAccountId;
+        const rawHost = (button.dataset.host || '').trim();
+        const host = rawHost || null;
+        const label = button.dataset.label || host || 'this entry';
+        const targetLabel = accountId !== null
+            ? `account "${label}"`
+            : `host "${label}"`;
+
+        if (!confirm(`Delete test history for ${targetLabel}?`)) {
+            return;
+        }
+
+        const originalText = button.textContent;
+        button.disabled = true;
+        button.textContent = 'Deleting...';
+
+        try {
+            const res = await this.apiFetch('/api/statistics/hosts/delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    account_id: accountId,
+                    host
+                })
+            });
+            const data = await res.json();
+
+            if (!res.ok || !data.success) {
+                throw new Error(data.error || 'Failed to delete history');
+            }
+
+            await this.loadStatistics();
+        } catch (error) {
+            console.error('Error deleting statistics entry:', error);
+            alert(error.message || 'Failed to delete statistics entry.');
+        } finally {
+            button.disabled = false;
+            button.textContent = originalText;
+        }
+    }
+
+    setStatisticsSort(column) {
+        if (this.statisticsSort.column === column) {
+            this.statisticsSort.direction = this.statisticsSort.direction === 'asc' ? 'desc' : 'asc';
+        } else {
+            this.statisticsSort = {
+                column,
+                direction: ['account_name', 'host'].includes(column) ? 'asc' : 'desc'
+            };
+        }
+
+        this.renderStatisticsTable();
+    }
+
+    renderStatisticsTable() {
+        const tbody = document.querySelector('#statisticsTable tbody');
+        if (!tbody) return;
+
+        if (!this.statisticsData || !this.statisticsData.length) {
+            tbody.innerHTML = '';
+            this.updateStatisticsSortIndicators();
+            return;
+        }
+
+        const sorted = [...this.statisticsData];
+        const { column, direction } = this.statisticsSort;
+
+        sorted.sort((a, b) => this.compareStatisticsValues(a, b, column, direction));
+
+        tbody.innerHTML = sorted.map(stat => {
+            const accountName = stat.account_name || stat.host || 'Unknown account';
+            const host = stat.host || 'Unknown host';
+            return `
+                <tr>
+                    <td>
+                        <div class="statistics-account-name">${this.escapeHtml(accountName)}</div>
+                    </td>
+                    <td>
+                        <span class="statistics-host">${this.escapeHtml(host)}</span>
+                    </td>
+                    <td>${this.formatScore(stat.avg_score)}</td>
+                    <td>${this.formatBitrate(stat.avg_bitrate_kbps)}</td>
+                    <td>${this.formatFramerate(stat.most_common_framerate)}</td>
+                    <td>${this.formatSpeed(stat.avg_speed)}</td>
+                    <td>${this.formatSpeed(stat.one_percent_low_speed)}</td>
+                    <td>${stat.broken_streams || 0}</td>
+                    <td>${stat.stream_count || 0}</td>
+                    <td>${this.formatPercentage(stat.failure_rate)}</td>
+                    <td>
+                        <button
+                            class="btn btn-small btn-danger statistics-delete-btn"
+                            data-account-id="${stat.account_id !== undefined && stat.account_id !== null ? stat.account_id : ''}"
+                            data-host="${this.escapeHtml(host)}"
+                            data-label="${this.escapeHtml(accountName)}"
+                        >
+                            Delete history
+                        </button>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+
+        this.updateStatisticsSortIndicators();
+    }
+
+    updateStatisticsSortIndicators() {
+        const headers = document.querySelectorAll('#statisticsTable th');
+        headers.forEach(header => {
+            const indicator = header.querySelector('.sort-indicator');
+            if (!indicator) return;
+
+            const column = header.dataset.column;
+            if (column === this.statisticsSort.column) {
+                indicator.textContent = this.statisticsSort.direction === 'asc' ? '▲' : '▼';
+                header.classList.add('active');
+            } else {
+                indicator.textContent = '';
+                header.classList.remove('active');
+            }
+        });
+    }
+
+    compareStatisticsValues(aRow, bRow, column, direction) {
+        const dir = direction === 'asc' ? 1 : -1;
+        const valueA = this.getStatisticsValue(aRow, column);
+        const valueB = this.getStatisticsValue(bRow, column);
+
+        if (valueA === null || valueA === undefined) {
+            return 1 * dir;
+        }
+        if (valueB === null || valueB === undefined) {
+            return -1 * dir;
+        }
+
+        if (typeof valueA === 'string' || typeof valueB === 'string') {
+            return valueA.toString().localeCompare(valueB.toString(), undefined, { sensitivity: 'base' }) * dir;
+        }
+
+        const numA = Number(valueA);
+        const numB = Number(valueB);
+
+        if (Number.isNaN(numA) || Number.isNaN(numB)) {
+            return 0;
+        }
+
+        return (numA - numB) * dir;
+    }
+
+    getStatisticsValue(row, column) {
+        if (column === 'account_name') {
+            return row.account_name || row.host || '';
+        }
+        return row[column];
+    }
+
+    formatScore(value) {
+        if (value === null || value === undefined) return '--';
+        return Number(value).toFixed(1);
+    }
+
+    formatBitrate(value) {
+        if (value === null || value === undefined) return '--';
+        if (value >= 1000) {
+            return `${(value / 1000).toFixed(2)} Mbps`;
+        }
+        return `${Math.round(value)} kbps`;
+    }
+
+    formatSpeed(value) {
+        if (value === null || value === undefined) return '--';
+        return `${Number(value).toFixed(2)}x`;
+    }
+
+    formatFramerate(value) {
+        if (value === null || value === undefined) return '--';
+        const numeric = Number(value);
+        if (Number.isNaN(numeric)) {
+            return '--';
+        }
+        return Number.isInteger(numeric) ? `${numeric} fps` : `${numeric.toFixed(2)} fps`;
+    }
+
+    formatPercentage(value) {
+        if (value === null || value === undefined) return '--';
+        return `${Number(value).toFixed(1)}%`;
     }
 
 
